@@ -4,6 +4,7 @@ Settings management for RADKit MCP Server using pydantic-settings.
 This module provides centralized configuration management
 
 Environment Variables (with aliases):
+- RADKIT_AUTH_MODE (auto or sso)
 - RADKIT_IDENTITY (alias: RADKIT_SERVICE_USERNAME)
 - RADKIT_DEFAULT_SERVICE_SERIAL (alias: RADKIT_SERVICE_CODE)
 - RADKIT_KEY_PASSWORD_B64 (alias: RADKIT_CLIENT_PRIVATE_KEY_PASSWORD_BASE64)
@@ -19,7 +20,7 @@ Environment Variables (with aliases):
 - RADKIT_DIRECT_TOKEN
 """
 
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -35,6 +36,12 @@ class RADKitSettings(BaseSettings):
     )
 
     # Authentication - Identity
+    auth_mode: Literal["auto", "sso"] = Field(
+        default="auto",
+        alias="RADKIT_AUTH_MODE",
+        description="Authentication selection: auto-detect credentials or force browser SSO"
+    )
+
     identity: Optional[str] = Field(
         default=None,
         validation_alias="RADKIT_IDENTITY",

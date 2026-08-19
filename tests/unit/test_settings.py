@@ -91,3 +91,39 @@ def test_network_bind_override_from_environment(monkeypatch):
     settings = RADKitSettings(_env_file=None)
 
     assert settings.allow_insecure_network_bind is True
+
+
+@pytest.mark.unit
+def test_explicit_sso_login_and_service_connection(monkeypatch):
+    """Explicit SSO opens the SDK login flow before connecting to the service."""
+    from radkit_mcp import client as client_module
+    from radkit_mcp.settings import RADKitSettings
+
+    monkeypatch.setenv('RADKIT_AUTH_MODE', 'sso')
+    monkeypatch.setenv('RADKIT_IDENTITY', 'user@example.com')
+    monkeypatch.setenv('RADKIT_DEFAULT_SERVICE_SERIAL', 'service-serial')
+    settings = RADKitSettings(_env_file=None)
+    calls = []
+
+    class Connection:
+        def wait(self):
+            return self
+
+    class Client:
+        def sso_login(self, identity):
+            calls.append(('sso_login', identity))
+
+        def service(self, serial):
+            calls.append(('service', serial))
+            return Connection()
+
+    monkeypatch.setattr(client_module, 'get_settings', lambda: settings)
+    monkeypatch.setattr(client_module, '_radkit_client', None)
+    monkeypatch.setattr(client_module, '_radkit_services', {})
+
+    client_module.initialize_radkit_client(Client())
+
+    assert calls == [
+        ('sso_login', 'user@example.com'),
+        ('service', 'service-serial'),
+    ]

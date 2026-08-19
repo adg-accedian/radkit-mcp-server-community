@@ -70,9 +70,13 @@ def _get_auth_mode() -> str:
     Determine which authentication mode to use.
 
     Returns:
-        "direct_rpc", "env_vars", "local_certs", or "username_login"
+        "sso_login", "direct_rpc", "env_vars", "local_certs", or "username_login"
     """
     settings = get_settings()
+
+    # Explicit browser SSO takes priority over auto-detected credentials.
+    if settings.auth_mode == "sso":
+        return "sso_login"
 
     # Priority 0: Direct RPC connection (bypasses cloud entirely)
     if settings.is_direct_rpc:
@@ -135,7 +139,11 @@ def initialize_radkit_client(client: Client) -> None:
 
     # Authenticate based on mode
     try:
-        if auth_mode == "direct_rpc":
+        if auth_mode == "sso_login":
+            print(f"Authenticating as {identity} (browser SSO)...")
+            client.sso_login(identity)
+
+        elif auth_mode == "direct_rpc":
             # Mode 0: Direct RPC connection (no cloud, no certificates)
             from radkit_common.rpc.client_transports.verify import RPCVerificationError
             print(f"Connecting directly to RADKit server at {settings.direct_host}:{settings.direct_port}...")
