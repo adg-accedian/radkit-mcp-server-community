@@ -4,7 +4,7 @@ version = "1.2.0"
 description = "FastMCP server for Cisco RADKit - Network device management via MCP protocol"
 readme = "README.md"
 license = { text = "Apache-2.0" }
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.12,<3.14"
 keywords = ["cisco", "radkit", "mcp", "fastmcp", "network", "automation", "snmp"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -18,9 +18,9 @@ classifiers = [
 ]
 
 dependencies = [
-    "cisco-radkit-client==1.9.6",
-    "cisco-radkit-common==1.9.6",
-    "cisco-radkit-service==1.9.6",
+    "cisco-radkit-client (==1.9.6)",
+    "cisco-radkit-common (==1.9.6)",
+    "cisco-radkit-service (==1.9.6)",
     "fastmcp==2.13.1",
     "python-dotenv>=1.0.0",
     "pydantic-settings>=2.0.0",
@@ -92,3 +92,17 @@ url = "https://radkit.cisco.com/pip"
 cisco-radkit-client = { index = "radkit" }
 cisco-radkit-common = { index = "radkit" }
 cisco-radkit-service = { index = "radkit" }
+
+[tool.poetry]
+packages = [{ include = "radkit_mcp", from = "src" }]
+
+[[tool.poetry.source]]
+name = "radkit"
+url = "https://radkit.cisco.com/pip"
+priority = "explicit"
+
+
+[tool.poetry.dependencies]
+cisco-radkit-client = {source = "radkit"}
+cisco-radkit-common = {source = "radkit"}
+cisco-radkit-service = {source = "radkit"}
