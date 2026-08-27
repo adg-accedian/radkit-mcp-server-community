@@ -9,13 +9,13 @@ It is assumed that `EMAIL` contains your cisco email address.
 
 Run it with uv
 ```bash
-RADKIT_SERVICE_USERNAME=$EMAIL RADKIT_AUTH_MODE=sso MCP_TRANSPORT=http MCP_HOST=127.0.0.1 MCP_PORT=11050 uv run --frozen radkit-mcp-server
+RADKIT_SERVICE_USERNAME=$EMAIL RADKIT_DEFAULT_SERVICE_SERIAL=$ASK_JIM RADKIT_AUTH_MODE=sso MCP_TRANSPORT=http MCP_HOST=127.0.0.1 MCP_PORT=11050 uv run --frozen radkit-mcp-server
 ```
 
 or poetry
 ```bash
 poetry install
-RADKIT_SERVICE_USERNAME=$EMAIL RADKIT_AUTH_MODE=sso MCP_TRANSPORT=http MCP_HOST=127.0.0.1 MCP_PORT=11050 poetry run radkit-mcp-server
+RADKIT_SERVICE_USERNAME=$EMAIL  RADKIT_DEFAULT_SERVICE_SERIAL=$ASK_JIM RADKIT_AUTH_MODE=sso MCP_TRANSPORT=http MCP_HOST=127.0.0.1 MCP_PORT=11050 poetry run radkit-mcp-server
 ```
 
 You should then read the logs and login to the url printed in the logs.
