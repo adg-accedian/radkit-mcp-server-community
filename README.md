@@ -155,52 +155,29 @@ The server supports three authentication methods, evaluated in this priority ord
 
 ### Option 1: Local Certificates (Recommended for Development)
 
-Use the interactive onboarding script to generate certificates and a `.env` file:
+Run the onboarding wizard. It authenticates you via SSO in a browser, mints a
+client certificate into `~/.radkit/identities/`, and writes a `.env` file:
 
 ```bash
 uv run python radkit_onboarding.py
 ```
 
-**Step 1 — Generate certificates**
-
-Select option `1` and complete the browser-based authentication flow. You will be asked to set a passphrase for the private key.
-
 ```
-? Choose an option: 1. 👾 Onboard user to non-interactive Cisco RADKit authentication
-? Enter Cisco RADKit username: ponchotitlan@cisco.com
+? Cisco RADKit identity (email): ponchotitlan@cisco.com
+? Generate a .env file? Yes
+? Cisco RADKit service code (serial): aaaa-bbbb-cccc
+? MCP transport mode: stdio
+? Generate a random private key password? No
+? Private key password: ***********
 
 A browser window was opened to continue the authentication process.
-
-Authentication result received.
-New private key password: ***********
-Confirm: ***********
 ```
 
-> **Important:** Save this passphrase — you will need it in Step 2.
-
-**Step 2 — Generate .env file**
-
-Select option `2` and provide the required details:
-
-```
-? Choose an option: 2. 📚 Generate .env file for Cisco RADKit MCP server
-? Enter Cisco RADKit username: ponchotitlan@cisco.com
-? Enter Cisco RADKit service code: aaaa-bbbb-cccc
-? Enter non-interactive authentication password: ***********
-? Select MCP transport mode: stdio
-```
-
-If you select `http` or `sse`, you will also be prompted for host and port:
-
-```
-? Select MCP transport mode: http
-? Enter MCP host: 127.0.0.1
-? Enter MCP port: 8000
-```
+If you select `http` or `sse` you are also prompted for host and port.
 
 ⚠️ **Important:** For **local development only**, use `127.0.0.1` (the default). Do **not** use `0.0.0.0` unless you fully understand the security implications and have implemented proper network-level access controls and authentication.
 
-The `.env` file is saved in the project root. The server auto-detects certificates from `~/.radkit/identities/` — no additional configuration needed.
+The `.env` file is saved in the project root.
 
 ✅ **Your MCP server is ready to run.**
 
@@ -208,24 +185,56 @@ The `.env` file is saved in the project root. The server auto-detects certificat
 
 ### Option 2: Environment Variables (Recommended for Containers)
 
-Use this method for Docker, Kubernetes, or any environment without local file access.
-
-Generate the `.env` file from your existing local certificates:
+The wizard is a front-end over `scripts/enroll_client.py`, which can be driven
+entirely from the command line — useful for CI, containers, or re-generating a
+`.env` from a certificate you already have:
 
 ```bash
-python scripts/build_env.py
+uv run scripts/enroll_client.py --no-interactive \
+    --identity user@cisco.com \
+    --serial aaaa-bbbb-cccc \
+    --password "$RADKIT_KEY_PASSWORD"
 ```
 
-This script reads your RADKit certificates from `~/.radkit/identities/`, Base64-encodes them, and writes a `.env` file with the following variables:
+When a certificate already exists, enrollment is skipped and the existing one is
+verified instead — it must not be expired, and the password must decrypt the
+private key. If either check fails the run aborts and tells you to pass
+`--overwrite-certs`.
+
+An existing environment file is never clobbered: unless `--overwrite-env` is
+given, the new one is written alongside it as `.env_2026-08-28T142530`.
+
+By default the certificate material is embedded in the `.env` as Base64, so the
+file is self-contained and portable to a container:
 
 ```bash
 RADKIT_IDENTITY=user@cisco.com
 RADKIT_DEFAULT_SERVICE_SERIAL=service-serial
+RADKIT_KEY_PASSWORD_B64=<base64-encoded-password>
 RADKIT_CERT_B64=<base64-encoded-cert>
 RADKIT_KEY_B64=<base64-encoded-key>
 RADKIT_CA_B64=<base64-encoded-ca-chain>
-RADKIT_KEY_PASSWORD_B64=<base64-encoded-password>
 ```
+
+Pass `--no-embed-certs` to omit them and have the server read
+`~/.radkit/identities/` instead.
+
+| Flag | Purpose |
+|---|---|
+| `--identity` | RADKit identity (email). Falls back to `$RADKIT_IDENTITY`. |
+| `--serial` | Default service serial. Falls back to `$RADKIT_DEFAULT_SERVICE_SERIAL`. |
+| `--password` | Private key password. Falls back to `$RADKIT_KEY_PASSWORD`. |
+| `--generate-password` | Generate a random password instead of asking for one. |
+| `--overwrite-certs` | Re-enroll instead of verifying and reusing an existing certificate. |
+| `--overwrite-env` | Replace an existing environment file instead of writing a timestamped one beside it. |
+| `--env-file` | Environment file to write (default `.env`). |
+| `--no-gen-env-file` | Enroll only; write no environment file. |
+| `--no-embed-certs` | Do not inline the Base64 certificate material. |
+| `--no-interactive` | Never prompt; fail if a required value is missing. |
+
+> `--no-interactive` suppresses terminal prompts only. A first enrollment still
+> needs a one-off browser SSO, which RADKit performs out-of-band — the login URL
+> can be opened on any machine.
 
 ---
 
