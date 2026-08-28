@@ -23,6 +23,11 @@ def certs(tmp_path, monkeypatch):
     return directory
 
 
+def env_siblings(directory):
+    """Names of env files in `directory`, ignoring the fake HOME beside them."""
+    return sorted(p.name for p in directory.iterdir() if p.name.startswith("out.env"))
+
+
 def parse_env(text):
     return dict(
         line.split("=", 1)
@@ -136,10 +141,10 @@ def test_generated_password_printed_when_no_env_file(certs, capsys, monkeypatch)
     assert "Generated private key password:" in capsys.readouterr().out
 
 
-def test_existing_env_is_preserved_and_new_one_timestamped(certs, tmp_path, monkeypatch):
+def test_stale_env_is_preserved_and_new_one_timestamped(certs, tmp_path, monkeypatch):
     monkeypatch.setattr(enroll_client, "verify_certs", lambda *a, **k: None)
     env_file = tmp_path / "out.env"
-    env_file.write_text("existing")
+    env_file.write_text("RADKIT_DEFAULT_SERVICE_SERIAL=stale-serial\n")
 
     rc = enroll_client.main([
         "--identity", "user@cisco.com", "--serial", "abcd-1234-efgh",
@@ -147,10 +152,94 @@ def test_existing_env_is_preserved_and_new_one_timestamped(certs, tmp_path, monk
     ])
 
     assert rc == 0
-    assert env_file.read_text() == "existing"
+    assert env_file.read_text() == "RADKIT_DEFAULT_SERVICE_SERIAL=stale-serial\n"
     written = [p for p in tmp_path.iterdir() if p.name.startswith("out.env_")]
     assert len(written) == 1
     assert parse_env(written[0].read_text())["RADKIT_IDENTITY"] == "user@cisco.com"
+
+
+# --------------------------------------------------------------------------
+# reusing an up-to-date .env
+# --------------------------------------------------------------------------
+
+def test_up_to_date_env_is_left_untouched(certs, tmp_path, monkeypatch):
+    monkeypatch.setattr(enroll_client, "verify_certs", lambda *a, **k: None)
+    monkeypatch.setattr(enroll_client, "enroll", lambda *a, **k: pytest.fail("must not re-enroll"))
+    env_file = tmp_path / "out.env"
+    argv = [
+        "--identity", "user@cisco.com", "--serial", "abcd-1234-efgh",
+        "--password", "s3cret", "--env-file", str(env_file), "--no-interactive",
+    ]
+    assert enroll_client.main(argv) == 0
+    before = env_file.read_bytes()
+
+    # Second run with the same inputs must be a no-op.
+    assert enroll_client.main(argv) == 0
+    assert env_file.read_bytes() == before
+    assert env_siblings(tmp_path) == ["out.env"]
+
+
+def test_password_is_recovered_from_the_env_file(certs, tmp_path):
+    """No --password: the one stored in the .env must be reused, not prompted for."""
+    write_identity(certs, "s3cret")
+    env_file = tmp_path / "out.env"
+    env_file.write_text(enroll_client.render_env(
+        "user@cisco.com", "abcd-1234-efgh", "s3cret", certs, embed_certs=True
+    ))
+
+    rc = enroll_client.main([
+        "--identity", "user@cisco.com", "--env-file", str(env_file), "--no-interactive",
+    ])
+
+    assert rc == 0
+    assert env_siblings(tmp_path) == ["out.env"]
+
+
+def test_serial_is_recovered_from_the_env_file(certs, tmp_path, monkeypatch):
+    monkeypatch.setattr(enroll_client, "verify_certs", lambda *a, **k: None)
+    env_file = tmp_path / "out.env"
+    env_file.write_text(enroll_client.render_env(
+        "user@cisco.com", "abcd-1234-efgh", "s3cret", certs, embed_certs=True
+    ))
+
+    args = enroll_client.build_parser().parse_args([
+        "--identity", "user@cisco.com", "--env-file", str(env_file), "--no-interactive",
+    ])
+    assert enroll_client.run(args) == env_file
+    assert parse_env(env_file.read_text())["RADKIT_DEFAULT_SERVICE_SERIAL"] == "abcd-1234-efgh"
+
+
+def test_stored_password_is_not_reused_for_a_fresh_enrollment(certs, tmp_path, monkeypatch):
+    """--overwrite-certs must not silently inherit the old password."""
+    monkeypatch.setattr(enroll_client, "enroll", lambda *a, **k: None)
+    env_file = tmp_path / "out.env"
+    env_file.write_text(enroll_client.render_env(
+        "user@cisco.com", "abcd-1234-efgh", "s3cret", certs, embed_certs=True
+    ))
+
+    rc = enroll_client.main([
+        "--identity", "user@cisco.com", "--overwrite-certs",
+        "--env-file", str(env_file), "--no-interactive",
+    ])
+    assert rc == 1
+
+
+def test_env_is_current_ignores_unmanaged_keys(certs):
+    rendered = enroll_client.render_env("user@cisco.com", "abcd-1234-efgh", "s3cret", certs, embed_certs=False)
+    existing = enroll_client.parse_env(rendered)
+    existing["MCP_TRANSPORT"] = "stdio"
+    assert enroll_client.env_is_current(existing, rendered)
+
+    existing["RADKIT_DEFAULT_SERVICE_SERIAL"] = "other"
+    assert not enroll_client.env_is_current(existing, rendered)
+    assert not enroll_client.env_is_current({}, rendered)
+
+
+def test_env_password_roundtrip_and_tolerance():
+    env = enroll_client.parse_env("RADKIT_KEY_PASSWORD_B64=" + base64.b64encode(b"pw").decode())
+    assert enroll_client.env_password(env) == "pw"
+    assert enroll_client.env_password({}) is None
+    assert enroll_client.env_password({"RADKIT_KEY_PASSWORD_B64": "not base64!"}) is None
 
 
 # --------------------------------------------------------------------------

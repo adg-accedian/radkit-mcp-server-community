@@ -16,9 +16,11 @@ can be skipped:
    pass --overwrite-certs to enroll afresh.
 2. Environment file: write RADKIT_* settings (by default with the certificate
    material embedded as base64, so the file is self-contained and portable to
-   a container). An existing file is left alone and the new one written
-   alongside it as e.g. `.env_2026-08-28T142530`, unless --overwrite-env is
-   given. Skipped entirely with --no-gen-env-file.
+   a container). An existing file is read back first, so the serial and
+   password it holds are reused rather than asked for again; if it is already
+   correct it is left untouched, and otherwise the new one is written beside
+   it as e.g. `.env_2026-08-28T142530` unless --overwrite-env is given.
+   Skipped entirely with --no-gen-env-file.
 
 Fully non-interactive use:
 
@@ -166,6 +168,40 @@ def render_env(identity: str, serial: str, password: str, directory: Path, embed
     return "\n".join(lines) + "\n"
 
 
+def parse_env(text: str) -> dict[str, str]:
+    return dict(
+        line.split("=", 1)
+        for line in text.splitlines()
+        if "=" in line and not line.lstrip().startswith("#")
+    )
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    return parse_env(path.read_text()) if path.exists() else {}
+
+
+def env_password(env: dict[str, str]) -> str | None:
+    """Recover the private key password we previously wrote to an env file."""
+    encoded = env.get("RADKIT_KEY_PASSWORD_B64")
+    if not encoded:
+        return None
+    try:
+        return base64.b64decode(encoded, validate=True).decode()
+    except Exception:
+        return None
+
+
+def env_is_current(existing: dict[str, str], rendered: str) -> bool:
+    """True if every setting we manage already has the right value on disk.
+
+    Compared key by key rather than as whole text, so hand-added settings such
+    as MCP_TRANSPORT do not count as a difference.
+    """
+    return bool(existing) and all(
+        existing.get(key) == value for key, value in parse_env(rendered).items()
+    )
+
+
 def resolve_env_path(path: Path, overwrite: bool) -> Path:
     """Pick where to write, side-stepping an existing file unless told otherwise.
 
@@ -197,14 +233,15 @@ def resolve_value(value: str | None, env_var: str, prompt: str, interactive: boo
     return value
 
 
-def resolve_password(args: argparse.Namespace, confirm: bool) -> str:
+def resolve_password(args: argparse.Namespace, confirm: bool, fallback: str | None = None) -> str:
     if args.password:
         return args.password
     if args.generate_password:
         return secrets.token_urlsafe(GENERATED_PASSWORD_BYTES)
-    env_password = os.getenv("RADKIT_KEY_PASSWORD")
-    if env_password:
-        return env_password
+    if os.getenv("RADKIT_KEY_PASSWORD"):
+        return os.environ["RADKIT_KEY_PASSWORD"]
+    if fallback:
+        return fallback
     if not args.interactive:
         raise Abort(
             "A private key password is required: pass --password, "
@@ -237,7 +274,8 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run(args: argparse.Namespace) -> None:
+def run(args: argparse.Namespace) -> Path | None:
+    """Enroll and/or write the env file. Returns the env file in effect, if any."""
     if args.password and args.generate_password:
         raise Abort("--password and --generate-password are mutually exclusive.")
 
@@ -256,18 +294,28 @@ def run(args: argparse.Namespace) -> None:
                 "Add --overwrite-certs to enroll afresh."
             )
 
-    # Resolve the env file destination before the slow SSO round-trip, so any
-    # missing input is reported immediately rather than after a browser login.
+    # An env file we wrote earlier already carries the serial and the private
+    # key password, so reuse them rather than asking again. Resolve all input
+    # before the slow SSO round-trip, so anything missing is reported without
+    # first sitting through a browser login.
+    existing_env = read_env_file(args.env_file) if args.gen_env_file else {}
     serial = ""
-    env_path = None
     if args.gen_env_file:
-        env_path = resolve_env_path(args.env_file, args.overwrite_env)
-        if env_path != args.env_file:
-            print(f"{args.env_file} already exists; writing to {env_path} instead "
-                  "(pass --overwrite-env to replace it).")
-        serial = resolve_value(args.serial, "RADKIT_DEFAULT_SERVICE_SERIAL", "Default service serial: ", args.interactive, "Service serial")
+        serial = resolve_value(
+            args.serial or existing_env.get("RADKIT_DEFAULT_SERVICE_SERIAL"),
+            "RADKIT_DEFAULT_SERVICE_SERIAL",
+            "Default service serial: ",
+            args.interactive,
+            "Service serial",
+        )
 
-    password = resolve_password(args, confirm=do_enroll)
+    # Only reuse the stored password for a certificate we are keeping; a fresh
+    # enrollment should not silently inherit the old one.
+    password = resolve_password(
+        args,
+        confirm=do_enroll,
+        fallback=None if do_enroll else env_password(existing_env),
+    )
 
     if do_enroll:
         enroll(identity, password, overwrite=args.overwrite_certs)
@@ -277,13 +325,24 @@ def run(args: argparse.Namespace) -> None:
     else:
         verify_certs(directory, password)
 
-    if env_path is not None:
-        write_env(env_path, render_env(identity, serial, password, directory, args.embed_certs))
+    env_path = None
+    if args.gen_env_file:
+        content = render_env(identity, serial, password, directory, args.embed_certs)
+        env_path = args.env_file
+        if env_is_current(existing_env, content):
+            print(f"{env_path} is already up to date; leaving it unchanged.")
+        else:
+            env_path = resolve_env_path(args.env_file, args.overwrite_env)
+            if env_path != args.env_file:
+                print(f"{args.env_file} exists and is out of date; writing {env_path} "
+                      "instead (pass --overwrite-env to replace it).")
+            write_env(env_path, content)
     elif args.generate_password:
         # Nowhere else for it to go, and it is needed to unlock the key.
         print(f"\nGenerated private key password: {password}\nStore it now; it is not written anywhere.")
 
     print("\nDone. Start the server with: uv run radkit-mcp-server")
+    return env_path
 
 
 def main(argv: list[str] | None = None) -> int:

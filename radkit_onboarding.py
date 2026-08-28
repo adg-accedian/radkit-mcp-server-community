@@ -34,6 +34,20 @@ def ask(prompt, **kwargs):
     return answer
 
 
+def upsert_env(path: Path, values: dict) -> None:
+    """Set keys in an env file, replacing them in place if already present."""
+    lines = path.read_text().splitlines() if path.exists() else []
+    for key, value in values.items():
+        entry = f"{key}={value}"
+        for index, line in enumerate(lines):
+            if line.startswith(f"{key}="):
+                lines[index] = entry
+                break
+        else:
+            lines.append(entry)
+    path.write_text("\n".join(lines) + "\n")
+
+
 def onboard() -> None:
     identity = ask(questionary.text, message="Cisco RADKit identity (email):").strip()
     if not identity:
@@ -51,22 +65,40 @@ def onboard() -> None:
             default=False,
         )
 
-    gen_env = ask(questionary.confirm, message="Generate a .env file?", default=True)
+    # Anything already recorded in the .env is a default, not a question.
+    env_file = Path(".env")
+    existing = enroll_client.read_env_file(env_file)
+    stored_password = None if overwrite_certs else enroll_client.env_password(existing)
+
+    gen_env = ask(
+        questionary.confirm,
+        message=f"Update the {env_file} file?" if env_file.exists() else f"Generate a {env_file} file?",
+        default=True,
+    )
     serial = ""
     transport = "stdio"
-    extra = ""
+    extra = {}
     if gen_env:
-        serial = ask(questionary.text, message="Cisco RADKit service code (serial):").strip()
+        serial = ask(
+            questionary.text,
+            message="Cisco RADKit service code (serial):",
+            default=existing.get("RADKIT_DEFAULT_SERVICE_SERIAL", ""),
+        ).strip()
         transport = ask(
             questionary.select,
             message="MCP transport mode:",
             choices=["stdio", "http", "sse"],
-            default="stdio",
+            default=existing.get("MCP_TRANSPORT", "stdio"),
         )
         if transport in ("http", "sse"):
-            host = ask(questionary.text, message="MCP host:", default="127.0.0.1")
-            port = ask(questionary.text, message="MCP port:", default="8000")
-            extra = f"MCP_HOST={host}\nMCP_PORT={port}\n"
+            extra["MCP_HOST"] = ask(
+                questionary.text, message="MCP host:",
+                default=existing.get("MCP_HOST", "127.0.0.1"),
+            )
+            extra["MCP_PORT"] = ask(
+                questionary.text, message="MCP port:",
+                default=existing.get("MCP_PORT", "8000"),
+            )
 
     generate_password = False
     password = None
@@ -76,7 +108,11 @@ def onboard() -> None:
             message="Generate a random private key password?",
             default=False,
         )
-    if not generate_password:
+        if not generate_password:
+            password = ask(questionary.password, message="New private key password:")
+    elif stored_password:
+        console.print("Reusing the private key password stored in .env.")
+    else:
         password = ask(questionary.password, message="Private key password:")
 
     argv = ["--identity", identity, "--no-interactive"]
@@ -86,30 +122,21 @@ def onboard() -> None:
         argv.append("--generate-password")
     if overwrite_certs:
         argv.append("--overwrite-certs")
-    env_path = Path(".env")
     if gen_env:
         argv += ["--serial", serial]
-        overwrite = env_path.exists() and ask(
-            questionary.confirm,
-            message="Replace the existing .env? (otherwise a timestamped copy is written)",
-            default=False,
-        )
-        # Resolve the destination here so the transport settings below land in
-        # the same file that enroll_client writes.
-        env_path = enroll_client.resolve_env_path(env_path, overwrite)
-        argv += ["--env-file", str(env_path)]
-        if overwrite:
-            argv.append("--overwrite-env")
     else:
         argv.append("--no-gen-env-file")
 
-    if enroll_client.main(argv) != 0:
+    args = enroll_client.build_parser().parse_args(argv)
+    try:
+        env_path = enroll_client.run(args)
+    except enroll_client.Abort as exc:
+        console.print(f"[red]{exc}[/red]")
         sys.exit(1)
 
-    if gen_env:
-        with env_path.open("a") as env_file:
-            env_file.write(f"\nMCP_TRANSPORT={transport}\n{extra}")
-        console.print(Panel.fit(f"[green]✅ Onboarding complete — {env_path} generated.[/green]"))
+    if env_path is not None:
+        upsert_env(env_path, {"MCP_TRANSPORT": transport, **extra})
+        console.print(Panel.fit(f"[green]✅ Onboarding complete — {env_path} is ready.[/green]"))
     else:
         console.print(Panel.fit("[green]✅ Onboarding complete.[/green]"))
 

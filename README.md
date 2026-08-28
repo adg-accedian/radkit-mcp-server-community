@@ -201,8 +201,12 @@ verified instead — it must not be expired, and the password must decrypt the
 private key. If either check fails the run aborts and tells you to pass
 `--overwrite-certs`.
 
-An existing environment file is never clobbered: unless `--overwrite-env` is
-given, the new one is written alongside it as `.env_2026-08-28T142530`.
+An existing environment file is read back before anything is asked: the service
+serial and the private key password recorded in it are reused rather than
+prompted for again. If every setting in it is already correct the file is left
+untouched. Only when it is out of date is a new one written — beside it as
+`.env_2026-08-28T142530`, unless `--overwrite-env` is given. Unmanaged settings
+such as `MCP_TRANSPORT` are ignored by the comparison and never lost.
 
 By default the certificate material is embedded in the `.env` as Base64, so the
 file is self-contained and portable to a container:
@@ -222,8 +226,8 @@ Pass `--no-embed-certs` to omit them and have the server read
 | Flag | Purpose |
 |---|---|
 | `--identity` | RADKit identity (email). Falls back to `$RADKIT_IDENTITY`. |
-| `--serial` | Default service serial. Falls back to `$RADKIT_DEFAULT_SERVICE_SERIAL`. |
-| `--password` | Private key password. Falls back to `$RADKIT_KEY_PASSWORD`. |
+| `--serial` | Default service serial. Falls back to `$RADKIT_DEFAULT_SERVICE_SERIAL`, then to the value stored in the environment file. |
+| `--password` | Private key password. Falls back to `$RADKIT_KEY_PASSWORD`, then to the value stored in the environment file. |
 | `--generate-password` | Generate a random password instead of asking for one. |
 | `--overwrite-certs` | Re-enroll instead of verifying and reusing an existing certificate. |
 | `--overwrite-env` | Replace an existing environment file instead of writing a timestamped one beside it. |
